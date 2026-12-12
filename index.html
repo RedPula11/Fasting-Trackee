@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#3d4fa8">
-<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
@@ -39,6 +39,11 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--eat);outline-of
 .adjust{display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap;font-size:.85rem;color:var(--mute)}
 .adjust input{font:inherit;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:6px}
 .adjust button,.del{font:inherit;font-size:.85rem;background:none;border:1px solid var(--line);color:var(--ink);border-radius:8px;padding:6px 10px;cursor:pointer}
+.remind{margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
+.remind .rtitle{font-size:.95rem;margin-bottom:10px}
+.rbtns{display:flex;gap:8px;flex-wrap:wrap}
+.rbtns button{flex:1;min-width:130px;font:inherit;font-size:.9rem;font-weight:600;padding:10px;border-radius:12px;border:1.5px solid var(--fast);background:none;color:var(--fast);cursor:pointer}
+.chk{display:flex;gap:8px;align-items:center;margin-top:12px;font-size:.88rem;color:var(--mute)}
 .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:16px}
 .stat{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:12px}
 .stat b{display:block;font-size:1.4rem;font-weight:800}
@@ -81,6 +86,15 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--eat);outline-of
       <input type="datetime-local" id="startIn">
       <button id="setStart">Update</button>
     </div>
+    <div class="remind" id="remind" hidden>
+      <div class="rtitle">Eating window opens <b id="eatAt"></b></div>
+      <div class="rbtns">
+        <button id="alarmBtn">Set alarm</button>
+        <button id="calBtn">Add to calendar</button>
+      </div>
+      <label class="chk"><input type="checkbox" id="notifyChk"> Notify me when this app is open</label>
+      <div class="note" id="remMsg"></div>
+    </div>
   </section>
 
   <div class="stats">
@@ -115,6 +129,8 @@ function hm(ms){ms=Math.max(0,ms);return Math.floor(ms/H)+"h "+pad(Math.floor(ms
 function hrs(ms){return (ms/H).toFixed(1)+"h";}
 function toInput(t){return new Date(t-new Date(t).getTimezoneOffset()*60000).toISOString().slice(0,16);}
 function dayKey(t){const d=new Date(t);return d.getFullYear()+"-"+d.getMonth()+"-"+d.getDate();}
+function fmtFull(t){return new Date(t).toLocaleString(undefined,{weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});}
+function icsDate(t){return new Date(t).toISOString().replace(/[-:]/g,"").replace(/\.\d{3}/,"");}
 function fmtDate(t){return new Date(t).toLocaleString(undefined,{weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});}
 
 function drawPlans(){
@@ -132,7 +148,14 @@ function tick(){
     $("note").textContent=el<goalMs?hm(goalMs-el)+" to reach "+S.cur.goal+"h":"Goal reached, +"+hm(el-goalMs);
     go.textContent="End fast";go.className="main-btn eat";
     $("adjust").hidden=false;
+    $("remind").hidden=false;
+    $("eatAt").textContent=fmtFull(S.cur.start+S.cur.goal*H);
+    if(el>=goalMs&&!S.cur.notified&&S.notify&&"Notification" in window&&Notification.permission==="granted"){
+      S.cur.notified=true;save();
+      if(navigator.serviceWorker)navigator.serviceWorker.ready.then(r=>r.showNotification("Eating window open",{body:"Your "+S.cur.goal+"h fast is complete. Time to eat!",icon:"icon-192.png",tag:"eat"})).catch(()=>{});
+    }
   } else {
+    $("remind").hidden=true;
     const last=S.hist.length?S.hist[0].end:null, eatMs=(24-S.goal)*H;
     $("adjust").hidden=true;
     go.textContent="Start fast";go.className="main-btn";
@@ -196,6 +219,27 @@ $("go").onclick=()=>{
 $("setStart").onclick=()=>{
   const t=new Date($("startIn").value).getTime();
   if(t&&t<=Date.now()){S.cur.start=t;save();tick();}
+};
+$("alarmBtn").onclick=()=>{
+  if(!S.cur)return;
+  const d=new Date(S.cur.start+S.cur.goal*H);
+  location.href="intent:#Intent;action=android.intent.action.SET_ALARM;i.android.intent.extra.alarm.HOUR="+d.getHours()+";i.android.intent.extra.alarm.MINUTES="+d.getMinutes()+";S.android.intent.extra.alarm.MESSAGE="+encodeURIComponent("Time to eat!")+";B.android.intent.extra.alarm.SKIP_UI=false;end";
+  $("remMsg").textContent="Save the alarm in the Clock app. If it didn’t open, use Add to calendar instead.";
+};
+$("calBtn").onclick=()=>{
+  if(!S.cur)return;
+  const t=S.cur.start+S.cur.goal*H;
+  window.open("https://calendar.google.com/calendar/render?action=TEMPLATE&text="+encodeURIComponent("Eating window open")+"&dates="+icsDate(t)+"/"+icsDate(t+15*60000)+"&details="+encodeURIComponent("Your "+S.cur.goal+"h fast is complete. Time to eat!"),"_blank");
+  $("remMsg").textContent="Save the event in Calendar. Check its notification setting so it alerts you on time.";
+};
+$("notifyChk").checked=!!S.notify&&"Notification" in window&&Notification.permission==="granted";
+$("notifyChk").onchange=e=>{
+  if(!e.target.checked){S.notify=false;save();return;}
+  if(!("Notification" in window)){e.target.checked=false;$("remMsg").textContent="Notifications aren’t supported here.";return;}
+  Notification.requestPermission().then(p=>{
+    S.notify=p==="granted";e.target.checked=S.notify;save();
+    $("remMsg").textContent=S.notify?"You’ll get a notification at goal time while the app is open.":"Notifications are blocked. Allow them in Chrome’s site settings.";
+  });
 };
 if(S.cur)$("startIn").value=toInput(S.cur.start);
 drawPlans();tick();drawStats();setInterval(tick,1000);
